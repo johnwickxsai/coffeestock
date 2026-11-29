@@ -75,6 +75,37 @@
     .sync-status[data-state="error"] { color: #a83e31; }
     .sync-status[data-state="error"] .sync-dot { background: var(--coral); box-shadow: 0 0 0 3px rgba(198,77,62,.12); }
     .sync-status[data-state="offline"] .sync-dot { background: #89928b; box-shadow: 0 0 0 3px rgba(137,146,139,.12); }
+    .logout-button {
+      min-height: 32px; border: 1px solid var(--line); border-radius: 9px; padding: 0 10px;
+      background: rgba(255,255,255,.7); color: var(--muted); font-size: 11px; font-weight: 750;
+    }
+    .logout-button:hover { border-color: #b7c8bb; background: white; color: var(--green); }
+    .login-screen {
+      display: grid; min-height: calc(100dvh - 69px); place-items: center;
+      padding: 32px 16px 56px;
+    }
+    .login-card {
+      width: min(100%, 410px); padding: 30px; border: 1px solid var(--line); border-radius: 22px;
+      background: var(--card); box-shadow: var(--shadow);
+    }
+    .login-mark {
+      display: grid; width: 52px; height: 52px; margin-bottom: 20px; place-items: center;
+      border-radius: 17px; background: var(--green); color: white; font-size: 26px;
+      box-shadow: 0 7px 16px rgba(36, 92, 67, .16);
+    }
+    .login-card h1 { font-size: 27px; letter-spacing: -.05em; }
+    .login-copy { margin: 9px 0 22px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+    .login-fields { display: grid; gap: 14px; }
+    .login-field label { display: block; margin: 0 0 6px 2px; color: #55635a; font-size: 11px; font-weight: 750; }
+    .login-field input {
+      width: 100%; height: 46px; border: 1px solid var(--line); border-radius: 11px;
+      padding: 0 12px; background: white; color: var(--ink); font-size: 14px;
+    }
+    .login-submit { width: 100%; min-height: 46px; margin-top: 18px; font-size: 13px; }
+    .login-submit:disabled { cursor: wait; opacity: .7; }
+    .login-error { margin: 12px 1px 0; color: #a83e31; font-size: 12px; line-height: 1.5; }
+    .login-error:empty { display: none; }
+    .login-footnote { margin: 16px 1px 0; color: var(--muted); font-size: 10px; text-align: center; }
     main { padding: 26px 0 56px; }
     .hero {
       display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
@@ -255,6 +286,8 @@
       .topbar-inner { min-height: 60px; }
       .header-meta { gap: 8px; flex-direction: column-reverse; align-items: flex-end; }
       .sync-status { font-size: 10px; }
+      .login-screen { min-height: calc(100dvh - 61px); padding: 24px 12px 40px; }
+      .login-card { padding: 24px 20px; border-radius: 19px; }
       main { padding-top: 21px; }
       .hero { align-items: flex-start; flex-direction: column; gap: 14px; margin-bottom: 18px; }
       .summary-button { width: 100%; }
@@ -298,12 +331,37 @@
         <div class="sync-status" id="syncStatus" data-state="connecting" role="status" aria-live="polite" title="Connecting to Firebase">
           <span class="sync-dot" aria-hidden="true"></span><span id="syncStatusText">Connecting…</span>
         </div>
+        <button class="logout-button" id="logoutButton" type="button" hidden>Logout</button>
         <div class="date-label" id="todayLabel"></div>
       </div>
     </div>
   </header>
 
-  <main>
+  <main class="login-screen" id="loginScreen">
+    <section class="login-card" aria-labelledby="loginTitle">
+      <div class="login-mark" aria-hidden="true">☕</div>
+      <p class="eyebrow">A little care for your café</p>
+      <h1 id="loginTitle">Beanstock Owner Login</h1>
+      <p class="login-copy" id="loginCopy">Sign in to securely view and manage your shop inventory.</p>
+      <form id="loginForm" novalidate>
+        <div class="login-fields">
+          <div class="login-field">
+            <label for="loginEmail">Email</label>
+            <input id="loginEmail" name="email" type="email" autocomplete="username" inputmode="email" required>
+          </div>
+          <div class="login-field">
+            <label for="loginPassword">Password</label>
+            <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+          </div>
+        </div>
+        <button class="primary login-submit" id="signInButton" type="submit" disabled>Connecting…</button>
+        <p class="login-error" id="loginError" role="alert" aria-live="assertive"></p>
+      </form>
+      <p class="login-footnote">Authorized owner accounts only.</p>
+    </section>
+  </main>
+
+  <main id="dashboard" hidden>
     <section class="hero" aria-labelledby="pageTitle">
       <div>
         <p class="eyebrow">Daily inventory</p>
@@ -415,25 +473,35 @@
     };
     const firebaseAppSdkUrl = "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
     const firebaseDatabaseSdkUrl = "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+    const firebaseAuthSdkUrl = "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
     (function () {
       "use strict";
       const STORAGE_KEY = "beanstock-inventory-v1";
       const SYNC_QUEUE_KEY = "beanstock-pending-sync-v1";
+      const CACHE_UID_KEY = "beanstock-cache-owner-v1";
       const MAX_ACTIVITY = 1000;
       const CATEGORIES = ["Coffee Beans", "Packaging & Bags", "Stickers & Labels", "Tea & Powders", "Dairy & Syrups", "Other"];
       const $ = (id) => document.getElementById(id);
       let needsCategoryMigration = false;
       const state = loadState();
-      const startupItems = entriesToMap(state.items);
-      const startupLogs = entriesToMap(state.activity);
+      let startupItems = entriesToMap(state.items);
+      let startupLogs = entriesToMap(state.activity);
       const savedSyncQueue = loadSyncQueue();
       let activeFilter = "all";
       let activeCategory = "All Categories";
       let formCategory = "Other";
       let toastTimer;
+      let firebaseApp = null;
       let firebaseDb = null;
       let databaseSdk = null;
+      let authSdk = null;
+      let firebaseAuth = null;
+      let authUser = null;
+      let authResolved = false;
+      let unsubscribeAuth = null;
+      let databaseUnsubscribers = [];
+      let cloudSessionVersion = 0;
       let cloudConnected = false;
       let cloudReady = false;
       let itemsInitiallyLoaded = false;
@@ -447,6 +515,7 @@
       let writeInFlight = false;
       let writeRetryAllowed = true;
       let writeError = "";
+      let queueOwnerUid = savedSyncQueue.uid;
       const listenerErrors = new Map();
       const CATEGORY_ICONS = {
         "All Categories": "▦",
@@ -486,18 +555,20 @@
         try {
           const parsed = JSON.parse(localStorage.getItem(SYNC_QUEUE_KEY) || "{}");
           return {
+            uid: typeof parsed.uid === "string" ? parsed.uid : null,
             items: new Map(Object.entries(normalizeMap(parsed.items))),
             logs: new Map(Object.entries(normalizeMap(parsed.logs)))
           };
         } catch (error) {
           console.error("Could not load pending Firebase changes:", error);
-          return { items: new Map(), logs: new Map() };
+          return { uid: null, items: new Map(), logs: new Map() };
         }
       }
 
       function saveSyncQueue() {
         try {
           localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify({
+            uid: authUser ? authUser.uid : queueOwnerUid,
             items: Object.fromEntries(pendingItems),
             logs: Object.fromEntries(pendingLogs)
           }));
@@ -531,8 +602,10 @@
       }
 
       function saveLocalCache() {
+        if (!authUser) return;
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          localStorage.setItem(CACHE_UID_KEY, authUser.uid);
         } catch (error) {
           console.error("Could not save local inventory cache:", error);
           showToast("Couldn't save local cache — check device storage");
@@ -552,7 +625,17 @@
         let label;
         let statusState;
         let title;
-        if (error) {
+        if (!authResolved) {
+          statusState = "connecting";
+          label = "Checking account…";
+          title = "Checking Firebase Authentication";
+          status.setAttribute("aria-label", title);
+        } else if (!authUser) {
+          statusState = "offline";
+          label = "Signed out";
+          title = "Sign in to access your inventory";
+          status.setAttribute("aria-label", title);
+        } else if (error) {
           statusState = "error";
           label = /permission|denied/i.test(error) ? "Access denied" : "Sync error";
           title = error;
@@ -603,6 +686,7 @@
       }
 
       function persist() {
+        if (!authUser) return;
         saveLocalCache();
         const currentItems = entriesToMap(state.items);
         const currentLogs = entriesToMap(state.activity);
@@ -633,6 +717,7 @@
       }
 
       function applyCloudState() {
+        if (!authUser) return;
         const mergedItems = overlayChanges(cloudItems, pendingItems);
         const mergedLogs = overlayChanges(cloudLogs, pendingLogs);
         state.items = Object.entries(mergedItems)
@@ -660,6 +745,9 @@
           .slice(0, MAX_ACTIVITY);
         saveLocalCache();
         render();
+        $("dashboard").hidden = false;
+        $("loginScreen").hidden = true;
+        $("logoutButton").hidden = false;
         refreshSyncStatus();
       }
 
@@ -680,7 +768,8 @@
       }
 
       async function initializeCloudState() {
-        if (cloudReady || initializingCloud || !itemsInitiallyLoaded || !logsInitiallyLoaded) return;
+        if (!authUser || cloudReady || initializingCloud || !itemsInitiallyLoaded || !logsInitiallyLoaded) return;
+        const sessionVersion = cloudSessionVersion;
         initializingCloud = true;
         refreshSyncStatus();
         try {
@@ -695,6 +784,7 @@
                 if (hasEntries(currentValue.items) || hasEntries(currentValue.logs)) return;
                 return { ...currentValue, items: localItems, logs: localLogs };
               }, { applyLocally: false });
+              if (!authUser || sessionVersion !== cloudSessionVersion) return;
               const value = normalizeMap(result.snapshot.val());
               cloudItems = normalizeMap(value.items);
               cloudLogs = normalizeMap(value.logs);
@@ -712,16 +802,21 @@
           applyCloudState();
           flushPendingWrites();
         } catch (error) {
+          if (!authUser || sessionVersion !== cloudSessionVersion) return;
           console.error("Could not initialize Firebase inventory:", error);
           setSyncError(error.message || "Could not read or migrate Firebase inventory");
         } finally {
-          initializingCloud = false;
-          refreshSyncStatus();
+          if (sessionVersion === cloudSessionVersion) {
+            initializingCloud = false;
+            refreshSyncStatus();
+          }
         }
       }
 
       async function flushPendingWrites() {
         if (!cloudReady || !cloudConnected || !databaseSdk || writeInFlight || !writeRetryAllowed) return;
+        if (!authUser) return;
+        const sessionVersion = cloudSessionVersion;
         if (!pendingItems.size && !pendingLogs.size) {
           refreshSyncStatus();
           return;
@@ -752,6 +847,7 @@
         refreshSyncStatus();
         try {
           await databaseSdk.update(databaseSdk.ref(firebaseDb, "beanstock"), changes);
+          if (!authUser || sessionVersion !== cloudSessionVersion) return;
           itemsBatch.forEach((value, key) => {
             if (pendingItems.has(key) && sameValue(pendingItems.get(key), value)) pendingItems.delete(key);
             if (value === null) delete cloudItems[key];
@@ -766,14 +862,17 @@
           saveSyncQueue();
           applyCloudState();
         } catch (error) {
+          if (!authUser || sessionVersion !== cloudSessionVersion) return;
           console.error("Could not sync inventory to Firebase:", error);
           writeRetryAllowed = false;
           setSyncError(error.message || "Could not write inventory to Firebase");
         } finally {
-          pendingWriteCount -= 1;
-          writeInFlight = false;
-          refreshSyncStatus();
-          if (writeRetryAllowed && (pendingItems.size || pendingLogs.size)) flushPendingWrites();
+          if (sessionVersion === cloudSessionVersion) {
+            pendingWriteCount -= 1;
+            writeInFlight = false;
+            refreshSyncStatus();
+            if (writeRetryAllowed && (pendingItems.size || pendingLogs.size)) flushPendingWrites();
+          }
         }
       }
 
@@ -796,51 +895,238 @@
         const message = error && error.message ? error.message : "Firebase read permission denied";
         listenerErrors.set(path, message);
         console.error("Firebase " + path + " listener failed:", error);
+        $("loginError").textContent = /permission|denied/i.test(message)
+          ? "This account is signed in, but it doesn't have permission to access this inventory. Check the Firebase Realtime Database rules."
+          : "Couldn't load inventory: " + message;
+        if (!cloudReady) {
+          $("dashboard").hidden = true;
+          $("loginScreen").hidden = false;
+          $("loginTitle").textContent = "Connecting to your inventory";
+          $("loginCopy").textContent = "Your account is signed in. Beanstock is waiting for secure database access.";
+          $("loginForm").hidden = true;
+          $("logoutButton").hidden = false;
+        }
         refreshSyncStatus();
       }
 
-      async function connectToFirebase() {
+      function stopDatabaseSession() {
+        cloudSessionVersion += 1;
+        databaseUnsubscribers.forEach((unsubscribe) => unsubscribe());
+        databaseUnsubscribers = [];
+        firebaseDb = null;
+        cloudConnected = false;
+        cloudReady = false;
+        itemsInitiallyLoaded = false;
+        logsInitiallyLoaded = false;
+        initializingCloud = false;
+        cloudItems = {};
+        cloudLogs = {};
+        pendingItems = new Map();
+        pendingLogs = new Map();
+        pendingWriteCount = 0;
+        writeInFlight = false;
+        writeRetryAllowed = true;
+        writeError = "";
+        listenerErrors.clear();
+      }
+
+      function showSignedOutView(message) {
+        authUser = null;
+        stopDatabaseSession();
+        state.items = [];
+        state.activity = [];
+        render();
+        $("dashboard").hidden = true;
+        $("loginScreen").hidden = false;
+        $("loginTitle").textContent = "Beanstock Owner Login";
+        $("loginCopy").textContent = "Sign in to securely view and manage your shop inventory.";
+        $("loginForm").hidden = false;
+        $("logoutButton").hidden = true;
+        $("loginError").textContent = message || "";
+        $("signInButton").disabled = !firebaseAuth;
+        $("signInButton").textContent = firebaseAuth ? "Sign In" : "Connecting…";
         refreshSyncStatus();
+      }
+
+      async function loadLocalCacheForUser(user) {
+        const cachedUid = localStorage.getItem(CACHE_UID_KEY);
+        if (cachedUid && cachedUid !== user.uid) {
+          state.items = [];
+          state.activity = [];
+          needsCategoryMigration = false;
+        } else {
+          needsCategoryMigration = false;
+          const cachedState = loadState();
+          state.items = cachedState.items;
+          state.activity = cachedState.activity;
+          localStorage.setItem(CACHE_UID_KEY, user.uid);
+        }
+
+        startupItems = entriesToMap(state.items);
+        startupLogs = entriesToMap(state.activity);
+        const queue = loadSyncQueue();
+        queueOwnerUid = queue.uid || user.uid;
+        if (queueOwnerUid !== user.uid) {
+          pendingItems = new Map();
+          pendingLogs = new Map();
+          queueOwnerUid = user.uid;
+          saveSyncQueue();
+        } else {
+          pendingItems = queue.items;
+          pendingLogs = queue.logs;
+        }
+        saveSyncQueue();
+      }
+
+      async function startDatabaseSession(user) {
+        stopDatabaseSession();
+        const sessionVersion = cloudSessionVersion;
+        await loadLocalCacheForUser(user);
+        if (!authUser || authUser.uid !== user.uid || sessionVersion !== cloudSessionVersion) return;
+        $("dashboard").hidden = true;
+        $("loginScreen").hidden = false;
+        $("loginTitle").textContent = "Connecting to your inventory";
+        $("loginCopy").textContent = "Your account is signed in. Beanstock is securely loading your shop data.";
+        $("loginForm").hidden = true;
+        $("loginError").textContent = "";
+        $("logoutButton").hidden = false;
         try {
-          const [appSdk, dbSdk] = await Promise.all([
-            import(firebaseAppSdkUrl),
-            import(firebaseDatabaseSdkUrl)
-          ]);
-          databaseSdk = dbSdk;
-          const app = appSdk.initializeApp(firebaseConfig);
-          firebaseDb = dbSdk.getDatabase(app);
-          dbSdk.onValue(
-            dbSdk.ref(firebaseDb, ".info/connected"),
-            (snapshot) => {
-              const wasConnected = cloudConnected;
-              cloudConnected = snapshot.val() === true;
-              if (!cloudConnected) {
-                writeRetryAllowed = false;
-              } else {
-                writeRetryAllowed = true;
-                if (cloudReady) flushPendingWrites();
+          firebaseDb = databaseSdk.getDatabase(firebaseApp);
+          databaseUnsubscribers.push(
+            databaseSdk.onValue(
+              databaseSdk.ref(firebaseDb, ".info/connected"),
+              (snapshot) => {
+                if (!authUser || authUser.uid !== user.uid || sessionVersion !== cloudSessionVersion) return;
+                const wasConnected = cloudConnected;
+                cloudConnected = snapshot.val() === true;
+                if (!cloudConnected) {
+                  writeRetryAllowed = false;
+                } else {
+                  writeRetryAllowed = true;
+                  if (cloudReady) flushPendingWrites();
+                }
+                if (wasConnected !== cloudConnected || !cloudConnected) refreshSyncStatus();
+              },
+              (error) => {
+                if (authUser && authUser.uid === user.uid && sessionVersion === cloudSessionVersion) setSyncError(error.message || "Could not read Firebase connection status");
               }
-              if (wasConnected !== cloudConnected || !cloudConnected) refreshSyncStatus();
+            )
+          );
+          databaseUnsubscribers.push(databaseSdk.onValue(
+            databaseSdk.ref(firebaseDb, "beanstock/items"),
+            (snapshot) => {
+              if (authUser && authUser.uid === user.uid && sessionVersion === cloudSessionVersion) receiveCloudValue("items", snapshot);
             },
             (error) => {
-              setSyncError(error.message || "Could not read Firebase connection status");
+              if (authUser && authUser.uid === user.uid && sessionVersion === cloudSessionVersion) receiveCloudError("items", error);
             }
-          );
-          dbSdk.onValue(
-            dbSdk.ref(firebaseDb, "beanstock/items"),
-            (snapshot) => receiveCloudValue("items", snapshot),
-            (error) => receiveCloudError("items", error)
-          );
-          dbSdk.onValue(
-            dbSdk.ref(firebaseDb, "beanstock/logs"),
-            (snapshot) => receiveCloudValue("logs", snapshot),
-            (error) => receiveCloudError("logs", error)
-          );
+          ));
+          databaseUnsubscribers.push(databaseSdk.onValue(
+            databaseSdk.ref(firebaseDb, "beanstock/logs"),
+            (snapshot) => {
+              if (authUser && authUser.uid === user.uid && sessionVersion === cloudSessionVersion) receiveCloudValue("logs", snapshot);
+            },
+            (error) => {
+              if (authUser && authUser.uid === user.uid && sessionVersion === cloudSessionVersion) receiveCloudError("logs", error);
+            }
+          ));
         } catch (error) {
-          console.error("Could not load Firebase SDK or connect:", error);
-          setSyncError(error.message || "Firebase SDK could not be loaded");
+          console.error("Could not start Firebase database session:", error);
+          $("loginError").textContent = "Signed in, but couldn't connect to your inventory: " + (error.message || "unknown error");
+          setSyncError(error.message || "Could not connect to Firebase Realtime Database");
+        }
+        refreshSyncStatus();
+      }
+
+      async function handleAuthState(user) {
+        authResolved = true;
+        if (!user) {
+          showSignedOutView();
+          return;
+        }
+        authUser = user;
+        $("loginError").textContent = "";
+        $("logoutButton").hidden = false;
+        refreshSyncStatus();
+        await startDatabaseSession(user);
+      }
+
+      async function initializeFirebase() {
+        try {
+          const [appSdk, dbSdk, authModule] = await Promise.all([
+            import(firebaseAppSdkUrl),
+            import(firebaseDatabaseSdkUrl),
+            import(firebaseAuthSdkUrl)
+          ]);
+          databaseSdk = dbSdk;
+          authSdk = authModule;
+          firebaseApp = appSdk.initializeApp(firebaseConfig);
+          firebaseAuth = authModule.getAuth(firebaseApp);
+          await authModule.setPersistence(firebaseAuth, authModule.browserLocalPersistence);
+          $("signInButton").disabled = false;
+          $("signInButton").textContent = "Sign In";
+          unsubscribeAuth = authModule.onAuthStateChanged(firebaseAuth, handleAuthState, (error) => {
+            console.error("Firebase Authentication state listener failed:", error);
+            authResolved = true;
+            showSignedOutView("Couldn't verify your sign-in: " + (error.message || "Please check your connection and try again."));
+          });
+        } catch (error) {
+          console.error("Could not initialize Firebase Authentication:", error);
+          authResolved = true;
+          showSignedOutView("Couldn't connect to Firebase Authentication: " + (error.message || "Please try again."));
+          $("signInButton").disabled = true;
+          $("signInButton").textContent = "Sign In unavailable";
+          setSyncError(error.message || "Firebase Authentication could not be initialized");
         }
       }
+
+      function authErrorMessage(error) {
+        const code = error && error.code ? error.code : "";
+        if (code === "auth/invalid-email") return "Enter a valid email address.";
+        if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found" || code === "auth/invalid-login-credentials") {
+          return "Email or password is incorrect. Please try again.";
+        }
+        if (code === "auth/too-many-requests") return "Too many sign-in attempts. Please wait a moment and try again.";
+        if (code === "auth/network-request-failed") return "Couldn't reach Firebase. Check your internet connection and try again.";
+        if (code === "auth/operation-not-allowed") return "Email and password sign-in isn't enabled for this Firebase project.";
+        return error && error.message ? error.message : "Sign-in failed. Please try again.";
+      }
+
+      $("loginForm").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!firebaseAuth || !authSdk || authUser) return;
+        const email = $("loginEmail").value.trim();
+        const password = $("loginPassword").value;
+        if (!email || !password) {
+          $("loginError").textContent = "Enter your email and password.";
+          return;
+        }
+        $("loginError").textContent = "";
+        $("signInButton").disabled = true;
+        $("signInButton").textContent = "Signing in…";
+        try {
+          await authSdk.signInWithEmailAndPassword(firebaseAuth, email, password);
+        } catch (error) {
+          console.error("Firebase sign-in failed:", error);
+          $("loginError").textContent = authErrorMessage(error);
+          $("signInButton").disabled = false;
+          $("signInButton").textContent = "Sign In";
+          $("loginPassword").focus();
+        }
+      });
+
+      $("logoutButton").addEventListener("click", async () => {
+        if (!firebaseAuth || !authSdk) return;
+        $("logoutButton").disabled = true;
+        try {
+          await authSdk.signOut(firebaseAuth);
+        } catch (error) {
+          console.error("Firebase sign-out failed:", error);
+          showToast("Couldn't sign out: " + (error.message || "Please try again"));
+        } finally {
+          $("logoutButton").disabled = false;
+        }
+      });
 
       function todayKey(date) {
         return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
@@ -949,8 +1235,6 @@
         });
         setFormCategory(formCategory);
       }
-
-      if (needsCategoryMigration) persist();
 
       function render() {
         const lowItems = state.items.filter((item) => item.quantity <= item.threshold);
@@ -1176,6 +1460,7 @@
       }
 
       function changeQuantity(id, input, direction) {
+        if (!authUser || !cloudReady) return;
         const amount = Number(input.value);
         if (!Number.isFinite(amount) || amount <= 0) {
           showToast("Enter an amount greater than zero");
@@ -1221,6 +1506,7 @@
       }
 
       function deleteItem(id) {
+        if (!authUser || !cloudReady) return;
         const index = state.items.findIndex((item) => item.id === id);
         if (index < 0) return;
         const item = state.items[index];
@@ -1234,6 +1520,7 @@
       }
 
       function undoAction(activityId) {
+        if (!authUser || !cloudReady) return;
         const entry = state.activity.find((candidate) => candidate.id === activityId && !candidate.undone);
         if (!entry || (entry.canUndo !== true && !Object.prototype.hasOwnProperty.call(entry, "beforeItem"))) return;
         const currentIndex = state.items.findIndex((item) => item.id === entry.itemId);
@@ -1255,6 +1542,7 @@
 
       $("itemForm").addEventListener("submit", (event) => {
         event.preventDefault();
+        if (!authUser || !cloudReady) return;
         const name = $("itemName").value.trim();
         const unit = $("itemUnit").value.trim();
         const category = formCategory;
@@ -1346,6 +1634,7 @@
       }
 
       async function copySummary() {
+        if (!authUser || !cloudReady) return;
         const text = summaryText();
         try {
           if (navigator.clipboard && window.isSecureContext) {
@@ -1370,6 +1659,7 @@
       $("copySummary").addEventListener("click", copySummary);
 
       $("exportData").addEventListener("click", () => {
+        if (!authUser || !cloudReady) return;
         const blob = new Blob([JSON.stringify({ app: "Beanstock", version: 1, exportedAt: new Date().toISOString(), items: state.items, activity: state.activity }, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
@@ -1384,6 +1674,11 @@
 
       $("importData").addEventListener("click", () => $("importFile").click());
       $("importFile").addEventListener("change", async (event) => {
+        if (!authUser || !cloudReady) {
+          event.target.value = "";
+          showToast("Sign in and wait for sync before importing a backup");
+          return;
+        }
         const file = event.target.files && event.target.files[0];
         event.target.value = "";
         if (!file) return;
@@ -1409,8 +1704,8 @@
         }
       });
 
-      render();
-      connectToFirebase();
+      refreshSyncStatus();
+      initializeFirebase();
     }());
   </script>
 </body>
